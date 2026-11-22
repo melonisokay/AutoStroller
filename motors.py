@@ -15,10 +15,9 @@ import spidev
 DIR1_PIN = 16  # DIR control for motor 1 on pin GPIO16
 DIR2_PIN = 6   # DIR control for motor 2 on pin GPIO6
 BAIL_PIN = 24 # Bail Bar control simulated on GPIO5
-RELAY_PIN = 27 # Relay test on GPIO27
 #REED_PIN = 17 # Bail bar control simulated on GPI017
-DUTY_CYCLE = 0.25
-MAGNET_PIN1 = 15 # PWM SIGNAL FOR M1
+DUTY_CYCLE = 0
+MAGNET_PIN1 = 27 # PWM SIGNAL FOR M1
 MAGNET_PIN2 = 18 # PWM SIGNAL FOR M2
 ###################### Code ######################
 
@@ -32,7 +31,7 @@ PWM0 = HardwarePWM(pwm_channel=0, hz=18000) # GPIO12
 PWM1 = HardwarePWM(pwm_channel=1, hz=18000) # GPIO13
 
 # NOTE: DIR off = clockwise, DIR on = couter-clockwise
-DIR1 = DigitalOutputDevice(DIR1_PIN) # initially off
+DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 # MDD10A SETUP
@@ -44,7 +43,7 @@ MAG18 = LED(MAGNET_PIN2)
 BailBar = Button(BAIL_PIN, pull_up = True, bounce_time = 0.3)
 #ReedSwitch = Button(REED_PIN, pull_up = True, bounce_time = 0.3)
 # Pot = MCP3008(channel = 0, device = 0)
-Relay = DigitalOutputDevice(RELAY_PIN)
+#Relay = DigitalOutputDevice(RELAY_PIN)
 
 i = 0   
 running_code = False
@@ -87,6 +86,13 @@ def Slow_down(current_value):
         MAG18.off()
     print("Motors stopped")
 
+def StopMotors():
+    PWM0.stop()
+    PWM1.stop()
+    MAG15.off()
+    MAG18.off()
+    print("Motors stopped")
+
 # Use Estop.when_release when during press
 # Use Estop.when_pressed when it releases
 # Backwards due to normally closed button
@@ -102,23 +108,47 @@ BailBar.when_released = Bail_released
 # time.sleep(5)
 # Relay.off()
 
+filtered_val = 0
+current_speed = 0
+target_speed = 0
+alpha = 0.1 # 0.05 = smooth, 0.3 = faster response
+exponent = 2 # gentle, 3 would be very fine low-end controler
+max_step = 0.0025 # smaller = slower ramp time
+loop_delay = 0.01 # 10ms per loop (100Hz)
+prev_duty_cycle = 0
+
 while True: # Continuous loop
     try:
         while pot_reading:  # Selected with Bail_pressed to read pot
-            MAG15.off()
-            MAG18.off()
             dutycyclevalue = Read_Channel_0(0)
-            DUTY_CYCLE = ((dutycyclevalue / 1023) - 0.3685) / 0.0694 # ADC calculation
-            print(f"Pot value: {DUTY_CYCLE}")
-            if DUTY_CYCLE > 0:
+            filtered_val = (alpha * dutycyclevalue) + ((1.0 - alpha) * filtered_val)
+            target_speed = (dutycyclevalue/1023) ** exponent
+            diff = target_speed - current_speed
+            if diff > max_step:
+                current_speed += max_step
+            elif diff < -max_step:
+                current_speed -= max_step
+            else:
+                current_speed = target_speed
+            DUTY_CYCLE = ((int(current_speed * 1023) - 281) / 153) / 2
+            if DUTY_CYCLE > 0.1:
                 MAG15.on()
                 MAG18.on()
-                time.sleep(.5)
+                time.sleep(.25)
                 PWM0.start(DUTY_CYCLE*100)      # Send Hardware PWM to motors
                 PWM1.start(DUTY_CYCLE*100)
+                print(f"Pot value: {DUTY_CYCLE}")
+                prev_duty_cycle = DUTY_CYCLE
+                time.sleep(loop_delay)
+            elif DUTY_CYCLE < prev_duty_cycle:
+                MAG15.off()
+                MAG18.off()
+                PWM0.stop()
+                PWM1.stop()
     except KeyboardInterrupt:
         print("interrupt caught")
-        Slow_down(DUTY_CYCLE*100)   # Button was released and motor slows down
+        StopMotors()
+        #Slow_down(DUTY_CYCLE*100)   # Button was released and motor slows down
         # PWM1.value = 0
         # PWM2.value = 0
         # DUTY_CYCLE = DUTY_CYCLE/2
@@ -127,7 +157,7 @@ while True: # Continuous loop
         # time.sleep(1)
             
 
-        if i >= 4:      # Prevent us from being stuck in the while loop. Could use a different signal or interrupt instead later
+        if i >= 20:      # Prevent us from being stuck in the while loop. Could use a different signal or interrupt instead later
             break
         continue
 
@@ -135,7 +165,6 @@ spi.close()
 signal.pause()
 MAG15.close()
 MAG18.close()
-#exit()
 
 
 
