@@ -29,7 +29,7 @@ def Speed_control(current_value, ideal_value, time_limit):
         duty_cycle = round(slope* (i/2) + current_value, 2)
         print(f"{i} Duty Cycle {duty_cycle}")
         PWM0.start(duty_cycle)
-        PWM1.start(duty_cycle+2.5)
+        PWM1.start(duty_cycle+0.5)
         time.sleep(0.5)
 
 def Read_Channel_0(channel):
@@ -92,6 +92,7 @@ async def run_server():
     # Continuous loop keeping the peripheral stack active
     try:
         while True:
+            print("infinite while")
             await asyncio.sleep(1)
     except asyncio.CancelledError:
         print("Shutting down GATT Server...")
@@ -100,9 +101,9 @@ async def run_server():
 
 DIR1_PIN = 16  # DIR control for motor 1 on pin GPIO16
 DIR2_PIN = 6   # DIR control for motor 2 on pin GPIO6
-MAGNET_PIN1 = 15 # PWM SIGNAL FOR M1
+MAGNET_PIN1 = 27 # PWM SIGNAL FOR M1
 MAGNET_PIN2 = 18 # PWM SIGNAL FOR M2
-BAIL_PIN = 5 # Bail Bar control simulated on GPIO5
+BAIL_PIN = 17 # Bail Bar control simulated on GPIO5
 distance = 0
 
 BailBar = Button(BAIL_PIN, pull_up = True, bounce_time = 0.3)
@@ -115,7 +116,7 @@ MAG15.on()
 MAG18.on()
 
 # NOTE: DIR off = clockwise, DIR on = couter-clockwise
-DIR1 = DigitalOutputDevice(DIR1_PIN) # initially off
+DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
@@ -142,8 +143,8 @@ spi.max_speed_hz = 1800000 # recommended SPI clock frequency for range 2.7<volta
 
 # start up uwb code
 asyncio.run(run_server())
-
-STARTDUTY = 15
+print("main code")
+STARTDUTY = 2.0
 duty = STARTDUTY
 Speed_control(0, duty, 5)
 mode = FORWARD
@@ -154,11 +155,11 @@ while True:
         while pot_reading: # Continuous loop
             #currDis = Read_Channel_0(0)/105
             currDis = distance
-            rangeMax = 24    # Distance in inches
-            rangeMin = 18
+            rangeMax = 609.6    # Distance in mm
+            rangeMin = 257.2
             ideal = (rangeMax+rangeMin)/2
-            bufferDis = 1.5
-            dutyINCRE = 2.5
+            bufferDis = 38.1
+            dutyINCRE = 63.5
         
             print(f"Distance is {currDis}")
             # If distance is within stop zone for FORWARD and REVERSE and if mode = STOPPED
@@ -194,18 +195,18 @@ while True:
                 print(f"mode = {mode}")
                 print("")
             # Distance is within ideal range and does not need speed manipulated
-            elif currDis <= ideal+0.2 and currDis >= ideal-0.2:       # Within ideal distance +- 1
+            elif currDis <= ideal+5.1 and currDis >= ideal-5.1:       # Within ideal distance +- 1
                 print("within range do nothing")                    # Keep at same duty cycle
                 time.sleep(1)
             # Distance in upper range (forward = slower, reverse = faster)
             elif mode == FORWARD:
-                if currDis > ideal+0.2 and currDis <= rangeMax-bufferDis:
+                if currDis > ideal+5.1 and currDis <= rangeMax-bufferDis:
                     print("forward  decrease")                       # Close Distance
                     if duty == 0:
                         duty = 0
                     else:
                         duty = duty-dutyINCRE
-                elif currDis >= rangeMin and currDis < ideal-0.2:
+                elif currDis >= rangeMin and currDis < ideal-5.1:
                     print("forward  increase speed")
                     duty = duty+dutyINCRE
                 elif currDis >= rangeMax or currDis <= rangeMin:  
@@ -216,10 +217,10 @@ while True:
                     #previous = currDis
                 time.sleep(1)
             elif mode == REVERSE:
-                if currDis > ideal+0.2 and currDis <= rangeMax:
+                if currDis > ideal+5.1 and currDis <= rangeMax:
                     print("reverse  increase speed")
                     duty = duty+dutyINCRE
-                elif currDis <ideal-0.2 and currDis >= rangeMin+bufferDis:
+                elif currDis <ideal-5.1 and currDis >= rangeMin+bufferDis:
                     print("reverse  decrease")
                     if duty == 0:
                         duty = 0
