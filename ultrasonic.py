@@ -65,7 +65,7 @@ def distance_change(dis):
   if change <= 50:
     pass
   elif change <= 150:
-    #decrease dis
+    # decrease dis
     duty = duty - factor*slowinc
   elif change > 150:
     duty = duty - factor*fastinc
@@ -92,9 +92,9 @@ def algormethod():
 
 
 if __name__ == "__main__":
-  #Minimum ranging threshold: 0mm
+  # Minimum ranging threshold: 0mm
   dis_min = 0 
-  #Highest ranging threshold: 4500mm  
+  # Highest ranging threshold: 4500mm  
   dis_max = 4500 
   board.set_dis_range(dis_min, dis_max)
   previdis = 0
