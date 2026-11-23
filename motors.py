@@ -103,10 +103,6 @@ BailBar.when_released = Bail_released
 #ReedSwitch.when_pressed = Bail_pressed
 #ReedSwitch.when_released = Bail_released
 
-# #Testing Relay, can be deleted
-# Relay.on()
-# time.sleep(5)
-# Relay.off()
 
 filtered_val = 0
 current_speed = 0
@@ -123,6 +119,16 @@ while True: # Continuous loop
             dutycyclevalue = Read_Channel_0(0)
             filtered_val = (alpha * dutycyclevalue) + ((1.0 - alpha) * filtered_val)
             target_speed = (dutycyclevalue/1023) ** exponent
+            # Added code if you want clutch to disengage when bailbar is released ****
+            if dutycyclevalue < 548:
+                print("mag off")
+                MAG15.off()
+                MAG18.off()
+            else:
+                print("mag on")
+                MAG15.on()
+                MAG18.on()
+            # ******************************************************************
             diff = target_speed - current_speed
             if diff > max_step:
                 current_speed += max_step
@@ -132,8 +138,9 @@ while True: # Continuous loop
                 current_speed = target_speed
             DUTY_CYCLE = ((int(current_speed * 1023) - 281) / 153) / 2
             if DUTY_CYCLE > 0.1:
-                MAG15.on()
-                MAG18.on()
+                # Uncomment this for Gabe's code
+                # MAG15.on()
+                # MAG18.on()
                 time.sleep(.25)
                 PWM0.start(DUTY_CYCLE*100)      # Send Hardware PWM to motors
                 PWM1.start(DUTY_CYCLE*100)
