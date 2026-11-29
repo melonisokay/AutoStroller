@@ -19,13 +19,13 @@ BAIL_PIN = 17      # Bail bar button on GPIO17
 RANGE_MIN = 0.4572  # 18 inches in meters
 RANGE_MAX = 0.6096  # 24 inches in meters
 IDEAL_DIS = (RANGE_MIN + RANGE_MAX) / 2.0
-DEADBAND_M = 0.006  # ~0.24 in deadband around ideal to prevent micro-jitter
+DEADBAND_M = 0.012  # ~0.24 in deadband around ideal to prevent micro-jitter
 MOVE_DELTA = 0.03   # Minimum distance change (m) when resuming from STOPPED
 
-MIN_ACTIVE_DUTY = 0.15
-MAX_DUTY = 0.85
-MAX_STEP_PER_TICK = 0.03  # Max duty change per 0.05s loop tick (~0.60/sec smooth ramp)
-EMA_ALPHA = 0.25           # Smoothing factor for incoming BLE distance (0 < alpha <= 1)
+MIN_ACTIVE_DUTY = 0.1
+MAX_DUTY = 0.50
+MAX_STEP_PER_TICK = 0.005  # Max duty change per 0.05s loop tick (~0.60/sec smooth ramp)
+EMA_ALPHA = 0.1           # Smoothing factor for incoming BLE distance (0 < alpha <= 1)
 
 # UUID blocks correspond to Swift configurations
 SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
@@ -89,7 +89,7 @@ def apply_pwm(duty_value: float):
     return clamped
 
 
-async def ramp_duty_to(target_duty: float, step: float = MAX_STEP_PER_TICK, tick_s: float = 0.05):
+async def ramp_duty_to(target_duty: float, step: float = MAX_STEP_PER_TICK, tick_s: float = 0.1):
     global current_duty
     target = max(0.0, min(MAX_DUTY, target_duty))
     while abs(target - current_duty) > 1e-4:
