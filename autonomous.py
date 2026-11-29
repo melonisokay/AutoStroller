@@ -26,10 +26,8 @@ STARTDUTY = 0.15
 SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
 CHAR_UUID    = "4A98C722-1234-ABCD-EF01-9876543210AB"
 
-
 ### Globals
 distance = 0
-
 
 # Button functions
 # When the button is pressed, allowing reading from the pot
@@ -60,7 +58,7 @@ DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
 mode = FORWARD
-duty = 0.15
+duty = 0
 BailBar.when_pressed = Bail_pressed
 BailBar.when_released = Bail_released
 
@@ -114,13 +112,14 @@ async def run_server():
             try:
                 while pot_reading: # Continuous loop
                     await asyncio.sleep(1)
-                    #currDis = Read_Channel_0(0)/105
+                    #currDis = Read_Channel_0(0)/105 # pot testing
                     currDis = distance
                     rangeMax = 0.6096    # Distance in m
                     rangeMin = 0.2572
                     ideal = (rangeMax+rangeMin)/2
                     bufferDis = 0.0381
-                    dutyINCRE = 0.0635
+                    #dutyINCRE = 0.0635
+                    dutyINCRE = 0.0025
                 
                     print(f"Distance is {currDis}")
                     # If distance is within stop zone for FORWARD and REVERSE and if mode = STOPPED
@@ -128,7 +127,7 @@ async def run_server():
                         or mode == REVERSE and currDis >= rangeMin and currDis < rangeMin+bufferDis
                         or mode == STOPPED):                        # Distance less than rangeMin
                         print("stop and observe")
-                        # change previous distacnce value if starting from FORWARD and REVERSE
+                        # change previous distance value if starting from FORWARD and REVERSE
                         if mode != STOPPED:
                             Speed_control(duty, 0, 5)
                             previous = currDis 
@@ -151,7 +150,7 @@ async def run_server():
                             #Dir2.off()
                         elif updatedDis - previous < 1 and updatedDis - previous > -1:
                             mode = STOPPED
-                            duty = 0
+                            Speed_control(duty, 0, 5)
                         time.sleep(1)
                         print(f"mode = {mode}")
                         print("")
@@ -163,41 +162,41 @@ async def run_server():
                     elif mode == FORWARD:
                         if currDis > ideal+0.0051 and currDis <= rangeMax-bufferDis:
                             print("forward  decrease")                       # Close Distance
-                            if duty == 0:
-                                duty = 0
-                            else:
+                            if duty != 0:
+                                duty_init = duty
                                 duty = duty-dutyINCRE
+                                Speed_control(duty_init, duty, 5)
                         elif currDis >= rangeMin and currDis < ideal-0.0051:
                             print("forward  increase speed")
+                            duty_init = duty
                             duty = duty+dutyINCRE
+                            Speed_control(duty_init, duty, 5)
                         elif currDis >= rangeMax or currDis <= rangeMin:  
                             print("Exceeded Distance Range Stopping")  
                             print(currDis)   
-                            Speed_control(duty, 0, 6)
-                            duty = 0
+                            Speed_control(duty, 0, 3)
                             #mode = STOPPED
                             #previous = currDis
                         time.sleep(1)
                     elif mode == REVERSE:
                         if currDis > ideal+0.0051 and currDis <= rangeMax:
                             print("reverse  increase speed")
+                            duty_init = duty
                             duty = duty+dutyINCRE
-                        elif currDis <ideal-0.0051 and currDis >= rangeMin+bufferDis:
+                            Speed_control(duty_init, duty, 5)
+                        elif currDis < ideal-0.0051 and currDis >= rangeMin+bufferDis:
                             print("reverse  decrease")
-                            if duty == 0:
-                                duty = 0
-                            else:
+                            if duty != 0:
+                                duty_init = duty
                                 duty = duty-dutyINCRE
+                                Speed_control(duty_init, duty, 5)
                         elif currDis >= rangeMax or currDis <= rangeMin:  # Distance greater than min and max range
                             print("Exceeded Distance Range Stopping")     # Stop Stroller within 5 second
                             print(currDis)
-                            Speed_control(duty, 0, 6)
-                            duty = 0
+                            Speed_control(duty, 0, 5)
                             #mode = STOPPED
                             #previous = currDis
                         time.sleep(1)
-                    PWM0.start(duty*100)
-                    PWM1.start(duty*100)
                     # If we go outside min and max range 
                     # NOTE decide what to do with stopp outside range
                     
@@ -228,12 +227,13 @@ async def run_server():
 
 # function linear variation of speed
 def Speed_control(current_value, ideal_value, time_limit):
+    global duty
     slope = -1*(current_value-ideal_value)/time_limit
     for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
-        duty_cycle = round(slope* (i/2) + current_value, 2)
-        print(f"{i} Duty Cycle {duty_cycle}")
-        PWM0.start(duty_cycle*100)
-        PWM1.start((duty_cycle+0.5)*100)
+        duty = round(slope* (i/2) + current_value, 2)
+        print(f"{i} Duty Cycle {duty}")
+        #PWM0.start(duty*100)
+        #PWM1.start(duty*100)
         time.sleep(0.5)
 
 def Read_Channel_0(channel):

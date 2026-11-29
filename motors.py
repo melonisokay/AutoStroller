@@ -33,7 +33,7 @@ spi.max_speed_hz = 1800000 # recommended SPI clock frequency for range 2.7<volta
 
 # MD30C R2 SETUP
 PWM0 = HardwarePWM(pwm_channel=0, hz=18000) # GPIO12
-PWM1 = HardwarePWM(pwm_channel=1, hz=18000) # GPIO13
+PWM1 = HardwarePWM(pwm_channel=1, hz=18000) # GPIO13 LEFT SIDE
 
 # NOTE: DIR off = clockwise, DIR on = couter-clockwise
 DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
