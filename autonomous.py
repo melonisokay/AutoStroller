@@ -40,7 +40,6 @@ mode = STOPPED
 current_duty = 0.0
 button_press_count = 0
 
-
 def Bail_pressed():
     global button_press_count, pot_reading
     button_press_count += 1
