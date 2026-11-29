@@ -111,7 +111,6 @@ async def run_server():
     # Continuous loop keeping the peripheral stack active
     try:
         while True:
-            #await asyncio.sleep(1)
             try:
                 while pot_reading: # Continuous loop
                     await asyncio.sleep(1)
