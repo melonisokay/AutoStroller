@@ -57,7 +57,7 @@ DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
-mode = FORWARD
+mode = STOPPED
 duty = 0
 BailBar.when_pressed = Bail_pressed
 BailBar.when_released = Bail_released
@@ -84,6 +84,7 @@ def write_request_handler(characteristic: BlessGATTCharacteristic, data: bytearr
 
 async def run_server():
     global mode, duty, distance
+    previous = 0
     print("Initializing Raspberry Pi 5 Custom BLE GATT Core Server Node...")
     
     # Initialize the bless server with a name visible to your iOS app
@@ -230,7 +231,7 @@ def Speed_control(current_value, ideal_value, time_limit):
     global duty
     slope = -1*(current_value-ideal_value)/time_limit
     for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
-        duty = round(slope* (i/2) + current_value, 2)
+        duty = round(slope* (i/2) + current_value, 4)
         print(f"{i} Duty Cycle {duty}")
         #PWM0.start(duty*100)
         #PWM1.start(duty*100)
