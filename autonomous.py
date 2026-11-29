@@ -15,12 +15,13 @@ from bless import BlessServer, BlessGATTCharacteristic, GATTCharacteristicProper
 FORWARD = 1
 REVERSE = 2
 STOPPED = 3
-DIR1_PIN = 16  # DIR control for motor 1 on pin GPIO16
-DIR2_PIN = 6   # DIR control for motor 2 on pin GPIO6
+DIR1_PIN = 16    # DIR control for motor 1 on pin GPIO16
+DIR2_PIN = 6     # DIR control for motor 2 on pin GPIO6
 MAGNET_PIN1 = 27 # PWM SIGNAL FOR M1
 MAGNET_PIN2 = 18 # PWM SIGNAL FOR M2
-BAIL_PIN = 17 # Bail Bar control simulated on GPIO5
+BAIL_PIN = 17    # Bail Bar control simulated on GPIO5
 STARTDUTY = 0.15
+MOVE_DELTA = 0.05  # Minimum distance change (in meters) to trigger FORWARD/REVERSE
 
 # UUID blocks correspond to Swift configurations
 SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
@@ -28,6 +29,7 @@ CHAR_UUID    = "4A98C722-1234-ABCD-EF01-9876543210AB"
 
 ### Globals
 distance = 0
+i = 0
 
 # Button functions
 # When the button is pressed, allowing reading from the pot
@@ -40,7 +42,7 @@ def Bail_pressed():
 # When the button is released, throw a interrupt prevent reading of pot
 def Bail_released():
     global i, pot_reading
-    i+=1
+    i += 1
     pot_reading = False
     print(f"button is released {i}\n")
     _thread.interrupt_main()
@@ -57,7 +59,7 @@ DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
-mode = STOPPED
+mode = FORWARD  # Start in FORWARD (or let evaluation set FORWARD/REVERSE) instead of locking in STOPPED
 duty = 0
 BailBar.when_pressed = Bail_pressed
 BailBar.when_released = Bail_released
@@ -84,7 +86,7 @@ def write_request_handler(characteristic: BlessGATTCharacteristic, data: bytearr
 
 async def run_server():
     global mode, duty, distance
-    previous = 0
+    previous = 0.0
     print("Initializing Raspberry Pi 5 Custom BLE GATT Core Server Node...")
     
     # Initialize the bless server with a name visible to your iOS app
@@ -123,35 +125,34 @@ async def run_server():
                     dutyINCRE = 0.0025
                 
                     print(f"Distance is {currDis}")
-                    # If distance is within stop zone for FORWARD and REVERSE and if mode = STOPPED
-                    if (mode == FORWARD and currDis > rangeMax-bufferDis and currDis <= rangeMax
-                        or mode == REVERSE and currDis >= rangeMin and currDis < rangeMin+bufferDis
-                        or mode == STOPPED):                        # Distance less than rangeMin
+                    # Only enter stop-and-observe when in a stop zone (not unconditionally whenever mode == STOPPED)
+                    in_forward_stop_zone = (mode == FORWARD and currDis > rangeMax - bufferDis and currDis <= rangeMax)
+                    in_reverse_stop_zone = (mode == REVERSE and currDis >= rangeMin and currDis < rangeMin + bufferDis)
+                    out_of_range = (currDis >= rangeMax or currDis <= rangeMin)
+
+                    if in_forward_stop_zone or in_reverse_stop_zone or out_of_range:
                         print("stop and observe")
-                        # change previous distance value if starting from FORWARD and REVERSE
                         if mode != STOPPED:
                             Speed_control(duty, 0, 5)
-                            previous = currDis 
-                        #updatedDis = Read_Channel_0(0)/105
+                            previous = currDis
                         updatedDis = distance
-                        if updatedDis - previous >= 1:
+                        delta = updatedDis - previous
+                        if delta >= MOVE_DELTA:
                             DIR1.on() # change direction
                             DIR2.on()
                             mode = REVERSE
                             duty = STARTDUTY
                             Speed_control(0, duty, 5)
-                            
-                        elif updatedDis - previous <= -1:
+                        elif delta <= -MOVE_DELTA:
                             mode = FORWARD
                             DIR1.off()
                             DIR2.off()
                             duty = STARTDUTY
                             Speed_control(0, duty, 5)
-                            #Dir1.off()
-                            #Dir2.off()
-                        elif updatedDis - previous < 1 and updatedDis - previous > -1:
+                        else:
                             mode = STOPPED
                             Speed_control(duty, 0, 5)
+                        previous = updatedDis
                         time.sleep(1)
                         print(f"mode = {mode}")
                         print("")
@@ -176,8 +177,6 @@ async def run_server():
                             print("Exceeded Distance Range Stopping")  
                             print(currDis)   
                             Speed_control(duty, 0, 3)
-                            #mode = STOPPED
-                            #previous = currDis
                         time.sleep(1)
                     elif mode == REVERSE:
                         if currDis > ideal+0.0051 and currDis <= rangeMax:
@@ -195,25 +194,20 @@ async def run_server():
                             print("Exceeded Distance Range Stopping")     # Stop Stroller within 5 second
                             print(currDis)
                             Speed_control(duty, 0, 5)
-                            #mode = STOPPED
-                            #previous = currDis
                         time.sleep(1)
-                    # If we go outside min and max range 
-                    # NOTE decide what to do with stopp outside range
                     
                     print(f"duty is {mode} {duty}")
                     
             except KeyboardInterrupt:
+                global i
                 print(f"interrupt caught {i}")
                 i = i+1
-                # PWM1.value = 0
-                # PWM2.value = 0
                 PWM0.start(0)
                 PWM1.start(0)
                 MAG15.off()
                 MAG18.off()
                     
-                if i >= 5:      # Prevent us from being stuck in the while loop. Could use a different signal or interrupt instead later
+                if i >= 5:
                     break
                 continue
         spi.close()
