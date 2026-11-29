@@ -7,10 +7,19 @@ import _thread
 import threading
 import spidev
 
+import sys
+import asyncio
+import struct
+from bless import BlessServer, BlessGATTCharacteristic, GATTCharacteristicProperties, GATTAttributePermissions
+
 ### MACROS
 FORWARD = 1
 REVERSE = 2
 STOPPED = 3
+
+# Ensure UUID blocks correspond precisely to Swift configurations
+SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
+CHAR_UUID    = "4A98C722-1234-ABCD-EF01-9876543210AB"
 
 ###FUNCTIONS
 # function linear variation of speed
@@ -20,7 +29,7 @@ def Speed_control(current_value, ideal_value, time_limit):
         duty_cycle = round(slope* (i/2) + current_value, 2)
         print(f"{i} Duty Cycle {duty_cycle}")
         PWM0.start(duty_cycle)
-        PWM1.start(duty_cycle)
+        PWM1.start(duty_cycle+0.5)
         time.sleep(0.5)
 
 def Read_Channel_0(channel):
@@ -43,11 +52,59 @@ def Bail_released():
     print(f"button is released {i}\n")
     _thread.interrupt_main()
 
+# From UWBtest.py
+def write_request_handler(characteristic: BlessGATTCharacteristic, data: bytearray):
+    try:
+        if len(data) == 8:
+            global distance
+            distance, azimuth_radians = struct.unpack('<ff', data)
+            azimuth_degrees = azimuth_radians * (180.0 / 3.1415926535)
+
+            print(f"Received -> Distance: {distance: .2f}m | Azimuth: {azimuth_radians: .2f} rad ({azimuth_degrees: .1f} deg)")
+        else:
+            print(f"Received unexpected payload length: {len(data)} bytes")
+
+    except Exception as e:
+        print(f"Error parsing inbound telemetry payload packet {e}")
+
+async def run_server():
+    print("Initializing Raspberry Pi 5 Custom BLE GATT Core Server Node...")
+    
+    # Initialize the bless server with a name visible to your iOS app
+    server = BlessServer(name="Pi5-GATT-Server")
+    
+    # Register endpoints using bless syntax
+    await server.add_new_service(SERVICE_UUID)
+    await server.add_new_characteristic(
+        SERVICE_UUID, 
+        CHAR_UUID, 
+        properties=GATTCharacteristicProperties.write_without_response | GATTCharacteristicProperties.write, 
+        permissions=GATTAttributePermissions.writeable,
+        value=bytearray([0x00, 0x00, 0x00, 0x00])
+    )
+    
+    # Bind your callback function to execute whenever the iOS app writes data
+    server.write_request = write_request_handler
+    
+    print("GATT Profile Online. Advertising payload target to iOS device...")
+    await server.start()
+    
+    # Continuous loop keeping the peripheral stack active
+    try:
+        while True:
+            print("infinite while")
+            await asyncio.sleep(1)
+    except asyncio.CancelledError:
+        print("Shutting down GATT Server...")
+    finally:
+        await server.stop()
+
 DIR1_PIN = 16  # DIR control for motor 1 on pin GPIO16
 DIR2_PIN = 6   # DIR control for motor 2 on pin GPIO6
-MAGNET_PIN1 = 15 # PWM SIGNAL FOR M1
+MAGNET_PIN1 = 27 # PWM SIGNAL FOR M1
 MAGNET_PIN2 = 18 # PWM SIGNAL FOR M2
-BAIL_PIN = 5 # Bail Bar control simulated on GPIO5
+BAIL_PIN = 17 # Bail Bar control simulated on GPIO5
+distance = 0
 
 BailBar = Button(BAIL_PIN, pull_up = True, bounce_time = 0.3)
 # MD30C R2 SETUP
@@ -59,7 +116,7 @@ MAG15.on()
 MAG18.on()
 
 # NOTE: DIR off = clockwise, DIR on = couter-clockwise
-DIR1 = DigitalOutputDevice(DIR1_PIN) # initially off
+DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
@@ -83,7 +140,12 @@ spi.max_speed_hz = 1800000 # recommended SPI clock frequency for range 2.7<volta
 ### Forward: speed up, ideal, slow down, stop
 ### Reverse: slow down, ideal, speed up, stop
 # NOTE increment to duty cycle after stop
-duty = 20
+
+# start up uwb code
+asyncio.run(run_server())
+print("main code")
+STARTDUTY = 2.0
+duty = STARTDUTY
 Speed_control(0, duty, 5)
 mode = FORWARD
 i = 0
@@ -91,13 +153,13 @@ i = 0
 while True:
     try:
         while pot_reading: # Continuous loop
-            currDis = Read_Channel_0(0)/105
-            
-            rangeMax = 9   # Distance in inches
-            rangeMin = 1
+            #currDis = Read_Channel_0(0)/105
+            currDis = distance
+            rangeMax = 609.6    # Distance in mm
+            rangeMin = 257.2
             ideal = (rangeMax+rangeMin)/2
-            bufferDis = 1.5
-            dutyINCRE = 2.5
+            bufferDis = 38.1
+            dutyINCRE = 63.5
         
             print(f"Distance is {currDis}")
             # If distance is within stop zone for FORWARD and REVERSE and if mode = STOPPED
@@ -109,19 +171,20 @@ while True:
                 if mode != STOPPED:
                     Speed_control(duty, 0, 5)
                     previous = currDis 
-                updatedDis = Read_Channel_0(0)/105
+                #updatedDis = Read_Channel_0(0)/105
+                updatedDis = distance
                 if updatedDis - previous >= 1:
                     DIR1.on() # change direction
                     DIR2.on()
                     mode = REVERSE
-                    duty = 20
+                    duty = STARTDUTY
                     Speed_control(0, duty, 5)
                     
                 elif updatedDis - previous <= -1:
                     mode = FORWARD
                     DIR1.off()
                     DIR2.off()
-                    duty = 20
+                    duty = STARTDUTY
                     Speed_control(0, duty, 5)
                     #Dir1.off()
                     #Dir2.off()
@@ -132,18 +195,18 @@ while True:
                 print(f"mode = {mode}")
                 print("")
             # Distance is within ideal range and does not need speed manipulated
-            elif currDis <= ideal+0.2 and currDis >= ideal-0.2:       # Within ideal distance +- 1
+            elif currDis <= ideal+5.1 and currDis >= ideal-5.1:       # Within ideal distance +- 1
                 print("within range do nothing")                    # Keep at same duty cycle
                 time.sleep(1)
             # Distance in upper range (forward = slower, reverse = faster)
             elif mode == FORWARD:
-                if currDis > ideal+0.2 and currDis <= rangeMax-bufferDis:
+                if currDis > ideal+5.1 and currDis <= rangeMax-bufferDis:
                     print("forward  decrease")                       # Close Distance
                     if duty == 0:
                         duty = 0
                     else:
                         duty = duty-dutyINCRE
-                elif currDis >= rangeMin and currDis < ideal-0.2:
+                elif currDis >= rangeMin and currDis < ideal-5.1:
                     print("forward  increase speed")
                     duty = duty+dutyINCRE
                 elif currDis >= rangeMax or currDis <= rangeMin:  
@@ -154,10 +217,10 @@ while True:
                     #previous = currDis
                 time.sleep(1)
             elif mode == REVERSE:
-                if currDis > ideal+0.2 and currDis <= rangeMax:
+                if currDis > ideal+5.1 and currDis <= rangeMax:
                     print("reverse  increase speed")
                     duty = duty+dutyINCRE
-                elif currDis <ideal-0.2 and currDis >= rangeMin+bufferDis:
+                elif currDis <ideal-5.1 and currDis >= rangeMin+bufferDis:
                     print("reverse  decrease")
                     if duty == 0:
                         duty = 0
