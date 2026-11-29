@@ -117,14 +117,15 @@ async def run_server():
                     #currDis = Read_Channel_0(0)/105 # pot testing
                     currDis = distance
                     rangeMax = 0.6096    # Distance in m
-                    rangeMin = 0.2572
+                    rangeMin = 0.4572
                     ideal = (rangeMax+rangeMin)/2
                     bufferDis = 0.0381
-                    #dutyINCRE = 0.0635
                     dutyINCRE = 0.01
                 
                     print(f"Distance is {currDis}")
                     # Only enter stop-and-observe when in a stop zone (not unconditionally whenever mode == STOPPED)
+
+
                     in_forward_stop_zone = (mode == FORWARD and currDis > rangeMax - bufferDis and currDis <= rangeMax)
                     in_reverse_stop_zone = (mode == REVERSE and currDis >= rangeMin and currDis < rangeMin + bufferDis)
                     out_of_range = (currDis >= rangeMax or currDis <= rangeMin)
