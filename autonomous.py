@@ -59,7 +59,7 @@ DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
-mode = FORWARD  # Start in FORWARD (or let evaluation set FORWARD/REVERSE) instead of locking in STOPPED
+mode = STOPPED
 duty = 0
 BailBar.when_pressed = Bail_pressed
 BailBar.when_released = Bail_released
@@ -122,7 +122,7 @@ async def run_server():
                     ideal = (rangeMax+rangeMin)/2
                     bufferDis = 0.0381
                     #dutyINCRE = 0.0635
-                    dutyINCRE = 0.0025
+                    dutyINCRE = 0.01
                 
                     print(f"Distance is {currDis}")
                     # Only enter stop-and-observe when in a stop zone (not unconditionally whenever mode == STOPPED)
@@ -138,14 +138,14 @@ async def run_server():
                         updatedDis = distance
                         delta = updatedDis - previous
                         if delta >= MOVE_DELTA:
-                            DIR1.on() # change direction
+                            DIR1.off() # change direction
                             DIR2.on()
                             mode = REVERSE
                             duty = STARTDUTY
                             Speed_control(0, duty, 5)
                         elif delta <= -MOVE_DELTA:
                             mode = FORWARD
-                            DIR1.off()
+                            DIR1.on()
                             DIR2.off()
                             duty = STARTDUTY
                             Speed_control(0, duty, 5)
@@ -217,6 +217,10 @@ async def run_server():
 
     except asyncio.CancelledError:
         print("Shutting down GATT Server...")
+        PWM0.start(0)
+        PWM1.start(0)
+        MAG15.off()
+        MAG18.off()
     finally:
         await server.stop()
 
@@ -227,8 +231,8 @@ def Speed_control(current_value, ideal_value, time_limit):
     for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
         duty = round(slope* (i/2) + current_value, 4)
         print(f"{i} Duty Cycle {duty}")
-        #PWM0.start(duty*100)
-        #PWM1.start(duty*100)
+        PWM0.start(duty*100)
+        PWM1.start(duty*100)
         time.sleep(0.5)
 
 def Read_Channel_0(channel):
