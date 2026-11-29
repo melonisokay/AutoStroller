@@ -141,27 +141,21 @@ def algormethod():
     object_stationary = False
     object_approaching = False
 
-    if (dis_moved - (dis_prev-dis_object)) <= 10 and (dis_moved - (dis_prev-dis_object)) >= -10:
-        print("Stationary Object")
-        if dis_object <= 914.4:
-            # if object closer than 3 feet
+    delta = dis_moved - (dis_prev - dis_object)
+
+    if dis_object <= 914.4:
+        if -10 <= delta <= 10:
+            print("Stationary Object")
             clear_path = False
             object_stationary = True
-            object_approaching = False
-    elif (dis_moved - (dis_prev-dis_object)) < -10:
-        print("Approaching Object")
-        if dis_object <= 914.4:
-            # if object closer than 3 feet
+        elif delta < -10:
+            print("Approaching Object")
             clear_path = False
-            object_stationary = False
             object_approaching = True
-    elif (dis_moved - (dis_prev-dis_object)) > 10:
-        print("Distancing Object")
-        if dis_object <= 914.4:
-            # if object closer than 3 feet
+        elif delta > 10:
+            print("Distancing Object")
             clear_path = False
-            object_stationary = True # Logic for distancing object will be the same as stationary
-            object_approaching = False
+            object_stationary = True
 
     #print(f"calculated distance: {dis_moved}")
     #print(f"previous distance: {dis_prev} current distance: {dis_object}")
@@ -198,13 +192,20 @@ while True:
             #     MAG18.on()
             # ******************************************************************
             dis_object = board.getDistance()
-            if dis_prev == 0:
-                dis_prev = dis_object
             print_distance(dis_object)
-            algormethod() # determine if stationary or appproaching object is within range
-            if clear_path == False:
-                print("path not clear")
-                Slow_down(DUTY_CYCLE)
+
+            if board.last_operate_status == board.STA_OK and dis_object > 0:
+                if dis_prev == 0:
+                    dis_prev = dis_object
+                algormethod()
+                dis_prev = dis_object
+
+                if not clear_path:
+                    print("path not clear")
+                    Slow_down(DUTY_CYCLE)
+                    dis_prev = 0
+                    continue
+
             else:
                 dutycyclevalue = Read_Channel_0(0)
                 filtered_val = (alpha * dutycyclevalue) + ((1.0 - alpha) * filtered_val)
