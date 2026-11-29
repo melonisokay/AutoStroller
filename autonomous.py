@@ -16,25 +16,25 @@ MAGNET_PIN1 = 27   # Magnet/enable pin 1 on GPIO27
 MAGNET_PIN2 = 18   # Magnet/enable pin 2 on GPIO18
 BAIL_PIN = 17      # Bail bar button on GPIO17
 
-RANGE_MIN = 0.4572  # 18 inches in meters
-RANGE_MAX = 0.6096  # 24 inches in meters
-IDEAL_DIS = (RANGE_MIN + RANGE_MAX) / 2.0
-DEADBAND_M = 0.006  # ~0.24 in deadband around ideal to prevent micro-jitter
-MOVE_DELTA = 0.03   # Minimum distance change (m) when resuming from STOPPED
+RANGE_MIN = 0.4572        # 18 inches in meters
+RANGE_MAX = 0.6096        # 24 inches in meters
+IDEAL_DIS = (RANGE_MIN + RANGE_MAX) / 2.0  # 0.5334 m (21 inches)
+DEADBAND_M = 0.012        # ~0.39 in deadband around IDEAL_DIS
+MAX_RECOVERY_SPAN = 0.30  # Meters past range boundary that maps to full MAX_DUTY
 
-MIN_ACTIVE_DUTY = 0.15
-MAX_DUTY = 0.85
-MAX_STEP_PER_TICK = 0.03  # Max duty change per 0.05s loop tick (~0.60/sec smooth ramp)
-EMA_ALPHA = 0.25           # Smoothing factor for incoming BLE distance (0 < alpha <= 1)
+MIN_ACTIVE_DUTY = 0.1
+MAX_DUTY = 0.5
+MAX_STEP_PER_TICK = 0.005  # Slow duty change per tick
+TICK_SECONDS = 0.10        # Seconds between loop/ramp ticks
+EMA_ALPHA = 0.1            # Smoothing factor for incoming BLE distance
 
 # UUID blocks correspond to Swift configurations
 SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
 CHAR_UUID    = "4A98C722-1234-ABCD-EF01-9876543210AB"
 
 # Globals
-raw_distance = 0.0
+raw_distance = IDEAL_DIS
 smoothed_distance = None
-previous_distance = None
 pot_reading = True
 mode = STOPPED
 current_duty = 0.0
@@ -89,7 +89,20 @@ def apply_pwm(duty_value: float):
     return clamped
 
 
-async def ramp_duty_to(target_duty: float, step: float = MAX_STEP_PER_TICK, tick_s: float = 0.05):
+def set_direction(new_mode: int):
+    global mode
+    mode = new_mode
+    if mode == FORWARD:
+        DIR1.on()
+        DIR2.off()
+    elif mode == REVERSE:
+        DIR1.off()
+        DIR2.on()
+    else:
+        mode = STOPPED
+
+
+async def ramp_duty_to(target_duty: float, step: float = MAX_STEP_PER_TICK, tick_s: float = TICK_SECONDS):
     global current_duty
     target = max(0.0, min(MAX_DUTY, target_duty))
     while abs(target - current_duty) > 1e-4:
@@ -104,29 +117,35 @@ async def ramp_duty_to(target_duty: float, step: float = MAX_STEP_PER_TICK, tick
         await asyncio.sleep(tick_s)
 
 
-def set_direction(new_mode: int):
-    global mode
-    mode = new_mode
-    if mode == FORWARD:
-        DIR1.on()
-        DIR2.off()
-    elif mode == REVERSE:
-        DIR1.off()
-        DIR2.on()
-    else:
-        mode = STOPPED
+def compute_continuous_command(dist_m: float):
+    """
+    Returns (desired_mode, target_duty) so motors continuously work to
+    bring distance back into [RANGE_MIN, RANGE_MAX] around IDEAL_DIS.
+    """
+    error_from_ideal = dist_m - IDEAL_DIS
 
+    # Hold steady inside deadband around ideal distance
+    if abs(error_from_ideal) <= DEADBAND_M:
+        return mode if mode != STOPPED else FORWARD, current_duty
 
-def compute_target_duty(dist_m: float, active_mode: int) -> float:
-    # Map distance inside [RANGE_MIN, RANGE_MAX] proportionally
-    span = RANGE_MAX - RANGE_MIN
-    # Closer to RANGE_MIN (18 in) -> higher factor; closer to RANGE_MAX (24 in) -> lower factor
-    closeness = max(0.0, min(1.0, (RANGE_MAX - dist_m) / span))
-    if active_mode == FORWARD:
-        return MIN_ACTIVE_DUTY + (MAX_DUTY - MIN_ACTIVE_DUTY) * closeness
-    if active_mode == REVERSE:
-        return MIN_ACTIVE_DUTY + (MAX_DUTY - MIN_ACTIVE_DUTY) * (1.0 - closeness)
-    return 0.0
+    if dist_m < RANGE_MIN:
+        # Closer than 18 in: drive to push distance back up toward 18-24 in
+        overshoot = min(1.0, (RANGE_MIN - dist_m) / MAX_RECOVERY_SPAN)
+        duty = MIN_ACTIVE_DUTY + (MAX_DUTY - MIN_ACTIVE_DUTY) * overshoot
+        return REVERSE, duty
+
+    if dist_m > RANGE_MAX:
+        # Farther than 24 in: drive to pull distance back down toward 18-24 in
+        overshoot = min(1.0, (dist_m - RANGE_MAX) / MAX_RECOVERY_SPAN)
+        duty = MIN_ACTIVE_DUTY + (MAX_DUTY - MIN_ACTIVE_DUTY) * overshoot
+        return FORWARD, duty
+
+    # Inside [RANGE_MIN, RANGE_MAX]: proportional speed toward IDEAL_DIS
+    half_band = (RANGE_MAX - RANGE_MIN) / 2.0
+    normalized = min(1.0, abs(error_from_ideal) / half_band)
+    duty = MIN_ACTIVE_DUTY + (MAX_DUTY - MIN_ACTIVE_DUTY) * normalized
+    desired_mode = FORWARD if error_from_ideal > 0 else REVERSE
+    return desired_mode, duty
 
 
 def write_request_handler(characteristic: BlessGATTCharacteristic, data: bytearray):
@@ -147,55 +166,32 @@ def write_request_handler(characteristic: BlessGATTCharacteristic, data: bytearr
 
 
 async def control_loop():
-    global smoothed_distance, previous_distance, current_duty
+    global smoothed_distance, current_duty
 
     while True:
-        await asyncio.sleep(0.05)  # 20 Hz non-blocking control tick
+        await asyncio.sleep(TICK_SECONDS)
 
         if not pot_reading:
             if current_duty > 0.0:
-                await ramp_duty_to(0.0, step=0.05, tick_s=0.04)
+                await ramp_duty_to(0.0, step=MAX_STEP_PER_TICK, tick_s=TICK_SECONDS)
             set_direction(STOPPED)
             continue
 
-        # Smooth BLE distance with EMA
         if smoothed_distance is None:
             smoothed_distance = raw_distance
         else:
             smoothed_distance = EMA_ALPHA * raw_distance + (1.0 - EMA_ALPHA) * smoothed_distance
 
-        curr_dis = smoothed_distance
+        desired_mode, target_duty = compute_continuous_command(smoothed_distance)
 
-        # Out of 18-24 inch window: smoothly stop
-        if curr_dis < RANGE_MIN or curr_dis > RANGE_MAX:
-            if current_duty > 0.0 or mode != STOPPED:
-                print(f"Out of 18-24 in window ({curr_dis:.3f}m) -> stopping")
-                set_direction(STOPPED)
-                await ramp_duty_to(0.0, step=0.04, tick_s=0.05)
-            previous_distance = curr_dis
-            continue
+        # If reversing direction while moving, ramp down before flipping DIR pins
+        if desired_mode != mode and mode != STOPPED and current_duty > 0.01:
+            await ramp_duty_to(0.0, step=MAX_STEP_PER_TICK * 1.5, tick_s=TICK_SECONDS)
 
-        # Inside 18-24 inch window: determine or maintain direction
-        if mode == STOPPED:
-            if previous_distance is not None:
-                delta = curr_dis - previous_distance
-                if delta >= MOVE_DELTA:
-                    set_direction(REVERSE)
-                elif delta <= -MOVE_DELTA:
-                    set_direction(FORWARD)
-            # Default to FORWARD if entering window cleanly without prior delta
-            if mode == STOPPED and abs(curr_dis - IDEAL_DIS) > DEADBAND_M:
-                set_direction(FORWARD if curr_dis >= IDEAL_DIS else REVERSE)
+        set_direction(desired_mode)
 
-        previous_distance = curr_dis
-
-        # Near ideal center: hold steady smoothly
-        if abs(curr_dis - IDEAL_DIS) <= DEADBAND_M:
-            continue
-
-        target = compute_target_duty(curr_dis, mode)
-        if abs(target - current_duty) >= 0.005:
-            await ramp_duty_to(target, step=MAX_STEP_PER_TICK, tick_s=0.05)
+        if abs(target_duty - current_duty) >= 0.008:
+            await ramp_duty_to(target_duty, step=MAX_STEP_PER_TICK, tick_s=TICK_SECONDS)
 
 
 async def run_server():
