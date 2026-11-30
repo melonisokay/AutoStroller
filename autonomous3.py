@@ -25,6 +25,7 @@ BAIL_PIN = 17     # Bail bar / deadman switch on GPIO17
 # Distance thresholds in meters (18 in = 0.4572 m, 24 in = 0.6096 m)
 MIN_DIST = 0.4572
 MAX_DIST = 0.6096
+BUFF_DIST = 0.02
 
 # Duty cycle bounds (0.0 to 1.0) and step sizes
 CRUISE_DUTY = 0.18
@@ -32,7 +33,7 @@ MIN_DUTY = 0.08
 MAX_DUTY = 0.45
 DUTY_STEP = 0.02
 MOTION_DEADBAND_M = 0.015  # Minimum distance change (m) to register motion
-SLEEP = 0.25
+SLEEP = 0.15
 
 # UUID blocks correspond to Swift configurations
 SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
@@ -49,6 +50,7 @@ def Bail_pressed():
     i += 1
     pot_reading = True
     print(f"button is pressed {i}\n")
+    stop_event.clear()
 
 # When the button is released, throw a interrupt prevent reading of pot
 def Bail_released():
@@ -56,8 +58,11 @@ def Bail_released():
     i += 1
     pot_reading = False
     print(f"button is released {i}\n")
-    _thread.interrupt_main()
+    #_thread.interrupt_main()
+    stop_event.set()
+    Speed_control(duty, 0, 2)
 
+stop_event = threading.Event()
 BailBar = Button(BAIL_PIN, pull_up = True, bounce_time = 0.3)
 PWM0 = HardwarePWM(pwm_channel=0, hz=18000) # GPIO12
 PWM1 = HardwarePWM(pwm_channel=1, hz=18000) # GPIO13
@@ -97,7 +102,7 @@ def write_request_handler(characteristic: BlessGATTCharacteristic, data: bytearr
 
 async def run_server():
     global mode, duty, dist
-    previous = 0.0
+    prev = 0.0
     print("Initializing Raspberry Pi 5 Custom BLE GATT Core Server Node...")
     
     # Initialize the bless server with a name visible to your iOS app
@@ -123,19 +128,18 @@ async def run_server():
     try:
         while True:
             try:
-                while pot_reading: # Continuous loop
+                while (pot_reading and (not stop_event.is_set())) : # Continuous loop
                     await asyncio.sleep(SLEEP)
-                    #currDis = Read_Channel_0(0)/105 # pot testing
-                    currDis = dist
-                    rangeMax = 0.6096    # Distance in m
-                    rangeMin = 0.4572
-                    ideal = (rangeMax+rangeMin)/2
-                    bufferDis = 0.0381
-                    dutyINCRE = 0.01
-                
-                    print(f"Distance is {currDis}")
+    
+                    print(f"Distance is {dist}")
 
-                    if (dist < MIN_DIST):
+                    if (dist == 0):
+                        # stop motors until we are reading distance
+                        Speed_control(duty, 0, 2)
+                    elif ((dist - prev <= BUFF_DIST) and (dist - prev >= -BUFF_DIST)):
+                        # stop motors, phone not moving
+                        Speed_control(duty, 0, 2)
+                    elif (dist < MIN_DIST):
                         if (mode == FORWARD):
                             if (duty == 0):
                                 # start moving
@@ -144,9 +148,15 @@ async def run_server():
                                 # increase duty cycle by one step
                                 Speed_control(duty, duty + DUTY_STEP, 1)
                         else: # mode = REVERSE
-                            mode = FORWARD
+                            # stop motors
+                            Speed_control(duty, 0, 2)
+
                             # switch direction of motors
+                            mode = FORWARD
+                            Update_direction()
+
                             # set duty cycle to cruise 
+                            Speed_control(duty, CRUISE_DUTY, 2)
                     elif (dist > MAX_DIST):
                         if (mode == FORWARD):
                             # stop motors
@@ -164,6 +174,7 @@ async def run_server():
                         time.sleep(SLEEP)
                     
                     print(f"duty is {mode} {duty}")
+                    prev = dist
                     
             except KeyboardInterrupt:
                 global i
@@ -188,19 +199,33 @@ async def run_server():
         PWM1.start(0)
         MAG15.off()
         MAG18.off()
+        MAG15.close()
+        MAG18.close()
     finally:
         await server.stop()
 
 # function linear variation of speed
 def Speed_control(current_value, ideal_value, time_limit):
     global duty
-    slope = -1*(current_value-ideal_value)/time_limit
-    for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
-        duty = round(slope* (i/2) + current_value, 4)
-        print(f"{i} Duty Cycle {duty}")
-        PWM0.start(duty*100)
-        PWM1.start(duty*100)
-        time.sleep(SLEEP)
+
+    if (stop_event.is_set()):
+        slope = -1*(current_value-0)/time_limit
+        for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
+            duty = round(slope* (i/2) + current_value, 4)
+            target = max(0, min(MAX_DUTY, duty))
+            print(f"{i} Duty Cycle {target}")
+            PWM0.start(target*100)
+            PWM1.start(target*100)
+            time.sleep(SLEEP)
+    else:
+        slope = -1*(current_value-ideal_value)/time_limit
+        for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
+            duty = round(slope* (i/2) + current_value, 4)
+            target = max(0, min(MAX_DUTY, duty))
+            print(f"{i} Duty Cycle {target}")
+            PWM0.start(target*100)
+            PWM1.start(target*100)
+            time.sleep(SLEEP)
 
 # Updates direction of motors based on current mode
 def Update_direction():
