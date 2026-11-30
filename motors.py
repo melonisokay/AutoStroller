@@ -117,7 +117,8 @@ def Slow_down(current_value):
 # Required to determine diameter of wheel(d) and ratio factor = duty cycle/rotation(rpm)
 def print_distance(dis):
     if board.last_operate_status == board.STA_OK:
-        print("Distance %d mm" %dis)
+        #print("Distance %d mm" %dis)
+        print("")
     elif board.last_operate_status == board.STA_ERR_CHECKSUM:
         print("ERROR")
     elif board.last_operate_status == board.STA_ERR_SERIAL:
@@ -244,7 +245,7 @@ while True:
                 # elif DUTY_CYCLE < prev_duty_cycle:
                 #     # StopMotors()
                 #     Slow_down(DUTY_CYCLE)
-                print(f"current speed {current_speed} duty cycle: {DUTY_CYCLE}")
+                print(f"duty cycle: {DUTY_CYCLE}")
     except KeyboardInterrupt:
         print("interrupt caught")
         # StopMotors()
