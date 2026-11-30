@@ -6,35 +6,53 @@
 #
 # to run: python main.py
 
-from enum import Enum
-from rpi_hardware_pwm import HardwarePWM
-from gpiozero import DigitalOutputDevice, Button, MCP3008
-from time import sleep
 import time
 import signal
 import _thread
 import threading
 import spidev
-
+import sys
+import glob
+import cv2
+import asyncio
+import struct
+from bless import BlessServer, BlessGATTCharacteristic, GATTCharacteristicProperties, GATTAttributePermissions
+from rpi_hardware_pwm import HardwarePWM
+from gpiozero import DigitalOutputDevice, Button, MCP3008, LED
+from time import sleep
+from enum import Enum
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QProgressBar, QFrame, QStackedWidget
+)
+from DFRobot_RaspberryPi_A02YYUW import DFRobot_A02_Distance as Board
+from rpi_hardware_pwm import HardwarePWM
 ###################### Macros ######################
-DIR0_PIN = 16  # DIR control for motor 1 on pin GPIO16
-DIR1_PIN = 6   # DIR control for motor 2 on pin GPIO6
-BAIL_PIN = 5 # Bail Bar control simulated on GPIO5
-RELAY_PIN = 27 # Relay test on GPIO27
-#REED_PIN = 17 # Bail bar control simulated on GPI017
-#MODE_PIN = XX # Mode switch input from GPIOXX
-
-###################### Enums ######################
-
-class Mode(Enum):
-    MANUAL = 1
-    PUSH_ASSIST = 2
-    AUTO = 3
-
+CAMERA_SWITCH_PIN = 5
+MODE_PIN_MANUAL = 19
+MODE_PIN_AUTO = 20
+BAIL_PIN = 24 # Bail Bar control simulated on GPIO5
+MAGNET_PIN1 = 27 # PWM SIGNAL FOR M1
+MAGNET_PIN2 = 18 # PWM SIGNAL FOR M2
+DIR1_PIN = 16     # DIR control for motor 1 on GPIO16
+DIR2_PIN = 6      # DIR control for motor 2 on GPIO6
+MAGNET_PIN1 = 27  # Magnet/enable pin 1 on GPIO27
+MAGNET_PIN2 = 18  # Magnet/enable pin 2 on GPIO18
+REED_PIN = 17 # Reed switch for GPIO17
+DUTY_CYCLE = 0 # Duty cycle for PWM control (0.0 to 1.0)
+FORWARD = 1 # Autonomous mode forward direction
+REVERSE = 2 # Autonomous mode reverse direction
+I2C_BUS = 1 # I2C bus number for INA226
+INA226_ADDR = 0x40 # INA226 I2C address
+SHUNT_OHMS = 0.002 # Shunt resistor value in ohms
+MIN_VOLTAGE = 10.0 # Minimum voltage threshold for battery
+MAX_VOLTAGE = 13.34 # Maximum voltage threshold for battery
+REG_CONFIG = 0x00 # Configuration register for INA226
+REG_SHUNT_VOLTAGE = 0x01 # Shunt voltage register for INA226
+REG_BUS_VOLTAGE = 0x02 # Bus voltage register for INA226
 ###################### Globals ######################
-i = 0   
-bailEngaged = False
-dutyCycle = 0
 
 ###################### Code ######################
 
@@ -45,21 +63,15 @@ dutyCycle = 0
 # returns: none
 # 
 # note: none
-def main():
-    print("Hello, World!")
-    initialize()
-    mode = determineMode()
-
-    match mode:
-        case MANUAL:
-            manual()
-        case PUSH_ASSIST:
-            pushAssist()
-        case AUTO:
-            autonomous()
-        case _:
-            # default
-            manual()
+def main(self):
+    if not GPIO_AVAILABLE:
+        return "ASSIST"
+    if mode_pin_a.is_pressed:
+        return "MANUAL"
+    elif mode_pin_b.is_pressed:
+        return "AUTOMATIC"
+    else:
+        return "ASSIST"
 
 # initialize(): Initializes devices necessary for general stroller operation.
 #

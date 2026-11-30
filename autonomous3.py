@@ -236,11 +236,5 @@ def Update_direction():
         DIR1.off()
         DIR2.on()
 
-def Read_Channel_0(channel):
-    adc = spi.xfer2([1,(8+channel)<<4,0])
-    Potdata = ((adc[1]&3) << 8) + adc[2]
-    return Potdata
-
-
 if __name__ == "__main__":
     asyncio.run(run_server())
