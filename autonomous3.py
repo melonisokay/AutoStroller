@@ -70,7 +70,7 @@ DIR1 = DigitalOutputDevice(DIR1_PIN, initial_value=True) # initially off
 DIR2 = DigitalOutputDevice(DIR2_PIN)
 
 pot_reading = True
-mode = STOPPED
+mode = FORWARD
 duty = 0
 BailBar.when_pressed = Bail_pressed
 BailBar.when_released = Bail_released
@@ -201,6 +201,15 @@ def Speed_control(current_value, ideal_value, time_limit):
         PWM0.start(duty*100)
         PWM1.start(duty*100)
         time.sleep(SLEEP)
+
+# Updates direction of motors based on current mode
+def Update_direction():
+    if (mode == FORWARD):
+        DIR1.on()
+        DIR2.off()
+    else: # mode = REVERSE
+        DIR1.off()
+        DIR2.on()
 
 def Read_Channel_0(channel):
     adc = spi.xfer2([1,(8+channel)<<4,0])
