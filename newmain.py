@@ -540,6 +540,8 @@ sig_timer.timeout.connect(lambda: None)
 
 window.showFullScreen()
 print("Dashboard running. Press Esc or Ctrl+C to exit.")
+sys.exit(app.exec())
+
 # MAIN OPERATING LOOP
 while True:
     try:
