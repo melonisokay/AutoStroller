@@ -80,7 +80,7 @@ def Bail_released():
 def Slow_down(current_value):
     global DUTY_CYCLE
     if (not clear_path) and object_approaching:
-        time_limit = 2 # motor stops in 2.5 seconds
+        time_limit = 2 # motor stops in 2 seconds
         print("Stopping Motor 2")
         slope = -1*current_value/time_limit
         for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
@@ -90,7 +90,7 @@ def Slow_down(current_value):
                 PWM1.start(duty_cycle*100)
                 time.sleep(0.5)
     else:
-        time_limit = 3 # motor stops in 5 seconds
+        time_limit = 3 # motor stops in 3 seconds
         print("Stopping Motor 3")
         slope = -1*current_value/time_limit
         for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
@@ -104,13 +104,6 @@ def Slow_down(current_value):
     MAG15.off()
     MAG18.off()
     print("Motors stopped")
-
-# def StopMotors():
-#     PWM0.stop()
-#     PWM1.stop()
-#     MAG15.off()
-#     MAG18.off()
-#     print("Motors stopped")
 
 # ULTRASONIC FUNCTIONS
 # function if mathematical methods are used to determine stationary and moving objects
@@ -158,20 +151,15 @@ def algormethod():
             clear_path = False
             object_stationary = True
 
-    #print(f"calculated distance: {dis_moved}")
-    #print(f"previous distance: {dis_prev} current distance: {dis_object}")
-
 BailBar.when_pressed = Bail_pressed
 BailBar.when_released = Bail_released
-#ReedSwitch.when_pressed = Bail_pressed
-#ReedSwitch.when_released = Bail_released
 
 filtered_val = 0
 current_speed = 0.28
 target_speed = 0
 alpha = 0.3       # 0.05 = smooth, 0.3 = faster response
 exponent = 2      # gentle, 3 would be very fine low-end controler
-max_step = 0.0025 # smaller = slower ramp time
+max_step = 0.004 # smaller = slower ramp time
 loop_delay = 0.0001 # 10ms per loop (100Hz)
 prev_duty_cycle = 0
 dis_min = 0       # 0mm minimum distance for ultrasonic sensor
@@ -186,12 +174,6 @@ object_stationary = False
 while True:
     try:
         while pot_reading:  # Selected with Bail_pressed to read pot
-            # Added code if you want clutch to disengage when bailbar is released ****
-            # else:
-            #     print("mag on")
-            #     MAG15.on()
-            #     MAG18.on()
-            # ******************************************************************
             dis_object = board.getDistance()
             print_distance(dis_object)
 
@@ -209,13 +191,14 @@ while True:
 
             else:
                 dutycyclevalue = Read_Channel_0(0)
-                filtered_val = (alpha * dutycyclevalue) + ((1.0 - alpha) * filtered_val)
-                target_speed = (filtered_val/1023) ** exponent
+                target_speed = dutycyclevalue / 1023.0
+                print(f"target speed: {target_speed}")
                 diff = target_speed - current_speed
+                print(f"diff: {diff}")
                 if dutycyclevalue < 548:
-                    current_speed = 0.28
+                    # current_speed = 0.28
                     DUTY_CYCLE = 0
-                    target_speed = 0
+                    # target_speed = 0
                     print("mag off")
                     MAG15.off()
                     MAG18.off()
@@ -229,10 +212,6 @@ while True:
                 if DUTY_CYCLE < 0.1:
                     print("duty < 0.1")
                     DUTY_CYCLE = 0
-                    # MAG15.off()
-                    # MAG18.off()
-                    # PWM0.start(0)
-                    # PWM1.start(0)
                 if DUTY_CYCLE > 0.1:
                     # Uncomment for Gabe's code
                     print("duty cycle > 0.1")
@@ -240,33 +219,13 @@ while True:
                     MAG18.on()
                     PWM0.start(DUTY_CYCLE*100) # Send Hardware PWM to motors
                     PWM1.start(DUTY_CYCLE*100)
-                    # prev_duty_cycle = DUTY_CYCLE
                     time.sleep(loop_delay)
-                # elif DUTY_CYCLE < prev_duty_cycle:
-                #     # StopMotors()
-                #     Slow_down(DUTY_CYCLE)
                 print(f"duty cycle: {DUTY_CYCLE}")
     except KeyboardInterrupt:
         print("interrupt caught")
-        # StopMotors()
         Slow_down(DUTY_CYCLE)   # Button was released and motor slows down
-        
-        # PWM1.value = 0
-        # PWM2.value = 0
-        # DUTY_CYCLE = DUTY_CYCLE/2
-        # PWM0.start(DUTY_CYCLE)
-        # PWM1.start(DUTY_CYCLE)
-        # time.sleep(1)
-            
-
-        if i >= 20:      # Prevent us from being stuck in the while loop. Could use a different signal or interrupt instead later
-            break
-        continue
 
 spi.close()
 signal.pause()
 MAG15.close()
 MAG18.close()
-
-
-

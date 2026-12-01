@@ -25,14 +25,15 @@ BAIL_PIN = 17     # Bail bar / deadman switch on GPIO17
 # Distance thresholds in meters (18 in = 0.4572 m, 24 in = 0.6096 m)
 MIN_DIST = 0.4572
 MAX_DIST = 0.6096
-BUFF_DIST = 0.015
+BUFF_DIST = 0.02
 
 # Duty cycle bounds (0.0 to 1.0) and step sizes
 CRUISE_DUTY = 0.18
 MIN_DUTY = 0.08
-MAX_DUTY = 0.4
-DUTY_STEP = 0.03
-SLEEP = 0.075
+MAX_DUTY = 0.45
+DUTY_STEP = 0.02
+MOTION_DEADBAND_M = 0.015  # Minimum distance change (m) to register motion
+SLEEP = 0.15
 
 # UUID blocks correspond to Swift configurations
 SERVICE_UUID = "4A98C721-1234-ABCD-EF01-9876543210AB"
@@ -149,18 +150,22 @@ async def run_server():
                         else: # mode = REVERSE
                             # stop motors
                             Speed_control(duty, 0, 2)
+
                             # switch direction of motors
                             mode = FORWARD
                             Update_direction()
+
                             # set duty cycle to cruise 
                             Speed_control(duty, CRUISE_DUTY, 2)
                     elif (dist > MAX_DIST):
                         if (mode == FORWARD):
                             # stop motors
                             Speed_control(duty, 0, 2)
+
                             # switch direction of motors
                             mode = REVERSE
                             Update_direction()
+
                             # set duty cycle to cruise
                             Speed_control(duty, CRUISE_DUTY, 2)
                         else: # mode = REVERSE
@@ -230,7 +235,6 @@ def Update_direction():
     else: # mode = REVERSE
         DIR1.off()
         DIR2.on()
-
 
 if __name__ == "__main__":
     asyncio.run(run_server())
