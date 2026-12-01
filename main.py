@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QProgressBar, QFrame, QStackedWidget, QSizePolicy
 )
+
+
 ###################### Macros ######################
 CAMERA_SWITCH_PIN = 5 # Camera enable pin on GPIO5
 MODE_PIN_MANUAL = 19 # Mode switch pin for manual mode on GPIO19
@@ -36,8 +38,6 @@ MAGNET_PIN1 = 27 # PWM SIGNAL FOR M1
 MAGNET_PIN2 = 18 # PWM SIGNAL FOR M2
 DIR1_PIN = 16     # DIR control for motor 1 on GPIO16
 DIR2_PIN = 6      # DIR control for motor 2 on GPIO6
-MAGNET_PIN1 = 27  # Magnet/enable pin 1 on GPIO27
-MAGNET_PIN2 = 18  # Magnet/enable pin 2 on GPIO18
 REED_PIN = 17 # Reed switch for GPIO17
 DUTY_CYCLE = 0 # Duty cycle for PWM control (0.0 to 1.0)
 FORWARD = 1 # Autonomous mode forward direction
@@ -53,6 +53,8 @@ MAX_SPEED_MPH = 3.27272
 REG_CONFIG = 0x00 # Configuration register for INA226
 REG_SHUNT_VOLTAGE = 0x01 # Shunt voltage register for INA226
 REG_BUS_VOLTAGE = 0x02 # Bus voltage register for INA226
+
+
 ###################### Globals ######################
 # Ultrasonic Sensor
 board = Board()
@@ -93,15 +95,6 @@ current_mode = "ASSIST"
 stop_assist_event = threading.Event()
 
 
-def set_active_mode(new_mode: str):
-    global current_mode
-    with mode_lock:
-        current_mode = new_mode
-
-
-def get_active_mode() -> str:
-    with mode_lock:
-        return current_mode
 ###################### Code ######################
 
 # main(): Determines and executes the correct main operating loop for mode of the 
@@ -129,6 +122,17 @@ try:
 except Exception as e:
     print(f"INA226 init warning: {e}")
     I2C_AVAILABLE = False
+
+# Used for GUI
+def set_active_mode(new_mode: str):
+    global current_mode
+    with mode_lock:
+        current_mode = new_mode
+
+# Used for GUI
+def get_active_mode() -> str:
+    with mode_lock:
+        return current_mode
 
 
 def duty_cycle_to_mph(duty_cycle: float, max_mph: float = MAX_SPEED_MPH) -> float:
@@ -193,7 +197,7 @@ class CameraWorker(QThread):
         self._running = False
         self.wait(2000)
 
-
+# Gets the value of the potentiometer
 def Read_Channel_0(channel):
     adc = spi.xfer2([1,(8+channel)<<4,0])
     Potdata = ((adc[1]&3) << 8) + adc[2]
@@ -246,9 +250,13 @@ def Slow_down(current_value):
     current_speed = 0.28
     MAG15.off()
     MAG18.off()
+    PWM0.start(DUTY_CYCLE)
+    PWM1.start(DUTY_CYCLE)
     print("Motors stopped")
 
+
 # ULTRASONIC FUNCTIONS
+
 # function if mathematical methods are used to determine stationary and moving objects
 # Required to determine diameter of wheel(d) and ratio factor = duty cycle/rotation(rpm)
 def print_distance(dis):
