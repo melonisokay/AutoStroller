@@ -67,8 +67,20 @@ def initialize():
     driving = False # Replaces pot_reading boolean
     i = 0
 
+    # Ultrasonic sensor
+    global dis_prev, clear_path, obj_appr, obj_stat, board
+    board = Board()
+    dis_min = 0       # 0mm minimum distance for ultrasonic sensor
+    dis_max = 4500    # 4500mm maximum distance for ultrasonic sensor
+    board.set_dis_range(dis_min, dis_max) # Set distance for ultrasonic sensor
+    dis_prev = 0      # initialize previous distance for ultrasonic sensor
+    clear_path = True
+    obj_appr = False
+    obj_stat = False
+
     # Determine position of switch
     global mode, camera_switch, mode_pin_a, mode_pin_b, GPIO_AVAILABLE
+    mode = MANUAL
     try:
         camera_switch = Button(CAMERA_SWITCH_PIN, pull_up=True, bounce_time=0.05)
         mode_pin_a = Button(MODE_MANUAL_PIN, pull_up=True, bounce_time=0.05)
@@ -77,12 +89,13 @@ def initialize():
     except Exception as e:
         print(f"GPIO init warning: {e}")
         GPIO_AVAILABLE = False
-        if not GPIO_AVAILABLE:
-            mode = ASSIST
-        if mode_pin_a.is_pressed and not mode_pin_b.is_pressed:
-            mode = MANUAL
-        if mode_pin_b.is_pressed and not mode_pin_a.is_pressed:
-            mode = AUTO
+
+    if not GPIO_AVAILABLE:
+        mode = ASSIST
+    if mode_pin_a.is_pressed and not mode_pin_b.is_pressed:
+        mode = MANUAL
+    if mode_pin_b.is_pressed and not mode_pin_a.is_pressed:
+        mode = AUTO
 
     # Initialize essential components
     global I2C_AVAILABLE, bus
@@ -113,13 +126,13 @@ def initialize():
     MAG2 = LED(MAGNET_PIN2)
 
     # Initialize correct components according to mode
-    global Estop, spi, board
+    global Estop, spi#, board
     if mode == AUTO:
         # Reed Switch
         Estop = Button(REED_PIN, pull_up = True, bounce_time = 0.3)
 
         # Ultrasonic sensor
-        board = Board()
+        #board = Board()
 
     if mode == ASSIST:
         # Bail Bar
@@ -132,6 +145,9 @@ def initialize():
     else: # mode == MANUAL
         # Bail bar
         Estop = Button(BAIL_PIN, pull_up = True, bounce_time = 0.3)
+
+    Estop.when_pressed = Bail_pressed
+    Estop.when_released = Bail_released
 
 
 # DASHBOARD FUNCTIONS
@@ -423,7 +439,7 @@ def Bail_released():
 # Utilizes current value and linear equation to step down motor speed in 10 steps
 def Slow_down(current_value):
     global DUTY_CYCLE, current_speed
-    if (not clear_path) and object_approaching:
+    if (not clear_path) and obj_appr:
         time_limit = 2 # motor stops in 2.5 seconds
         print("Stopping Motor 2")
         slope = -1*current_value/time_limit
@@ -481,10 +497,10 @@ def algormethod():
     circum = d * 3.1415
     dcrot_ratio = 25 # duty cycle / rotation/m 25 to test
     dis_moved = circum * (DUTY_CYCLE/dcrot_ratio)
-    global clear_path, object_stationary, object_approaching
+    global clear_path, obj_stat, obj_appr
     clear_path = True
-    object_stationary = False
-    object_approaching = False
+    obj_stat = False
+    obj_appr = False
 
     delta = dis_moved - (dis_prev - dis_object)
 
@@ -492,21 +508,18 @@ def algormethod():
         if -10 <= delta <= 10:
             print("Stationary Object")
             clear_path = False
-            object_stationary = True
+            obj_stat = True
         elif delta < -10:
             print("Approaching Object")
             clear_path = False
-            object_approaching = True
+            obj_appr = True
         elif delta > 10:
             print("Distancing Object")
             clear_path = False
-            object_stationary = True
+            obj_stat = True
 
     #print(f"calculated distance: {dis_moved}")
     #print(f"previous distance: {dis_prev} current distance: {dis_object}")
-
-Estop.when_pressed = Bail_pressed
-Estop.when_released = Bail_released
 
 filtered_val = 0
 current_speed = 0.28
@@ -515,14 +528,18 @@ alpha = 0.3       # 0.05 = smooth, 0.3 = faster response
 exponent = 2      # gentle, 3 would be very fine low-end controler
 max_step = 0.0025 # smaller = slower ramp time
 loop_delay = 0.0001 # 10ms per loop (100Hz)
-dis_min = 0       # 0mm minimum distance for ultrasonic sensor
-dis_max = 4500    # 4500mm maximum distance for ultrasonic sensor
-board.set_dis_range(dis_min, dis_max) # Set distance for ultrasonic sensor
-dis_prev = 0      # initialize previous distance for ultrasonic sensor
-clear_path = True
-object_approaching = False
-object_stationary = False
 
+
+initialize()
+app = QApplication(sys.argv)
+window = Dashboard()
+signal.signal(signal.SIGINT, lambda sig, frame: window.close())
+sig_timer = QTimer()
+sig_timer.start(200)
+sig_timer.timeout.connect(lambda: None)
+
+window.showFullScreen()
+print("Dashboard running. Press Esc or Ctrl+C to exit.")
 # MAIN OPERATING LOOP
 while True:
     try:
@@ -535,8 +552,9 @@ while True:
             # ******************************************************************
             dis_object = board.getDistance()
             print_distance(dis_object)
-
+            print(DUTY_CYCLE)
             if board.last_operate_status == board.STA_OK and dis_object > 0:
+                print("here")
                 if dis_prev == 0:
                     dis_prev = dis_object
                 algormethod()
@@ -548,45 +566,46 @@ while True:
                     dis_prev = 0
                     continue
 
-            else:
-                dutycyclevalue = Read_Channel_0(0)
-                filtered_val = (alpha * dutycyclevalue) + ((1.0 - alpha) * filtered_val)
-                target_speed = (filtered_val/1023) ** exponent
-                diff = target_speed - current_speed
-                if dutycyclevalue < 548:
-                    current_speed = 0.28
-                    DUTY_CYCLE = 0
-                    target_speed = 0
-                    print("mag off")
-                    MAG1.off()
-                    MAG2.off()
-                if diff > max_step:
-                    current_speed += max_step
-                elif diff < -max_step:
-                    current_speed -= max_step
                 else:
-                    current_speed = target_speed
-                DUTY_CYCLE = ((int(current_speed*1023) - 281)/138)/2
-                if DUTY_CYCLE < 0.1:
-                    print("duty < 0.1")
-                    DUTY_CYCLE = 0
-                    # MAG1.off()
-                    # MAG2.off()
-                    # PWM1.start(0)
-                    # PWM2.start(0)
-                if DUTY_CYCLE > 0.1:
-                    # Uncomment for Gabe's code
-                    print("duty cycle > 0.1")
-                    MAG1.on()
-                    MAG2.on()
-                    PWM1.start(DUTY_CYCLE*100) # Send Hardware PWM to motors
-                    PWM2.start(DUTY_CYCLE*100)
-                    # prev_duty_cycle = DUTY_CYCLE
-                    time.sleep(loop_delay)
-                # elif DUTY_CYCLE < prev_duty_cycle:
-                #     # StopMotors()
-                #     Slow_down(DUTY_CYCLE)
-                print(f"duty cycle: {DUTY_CYCLE}")
+                    print("there")
+                    dutycyclevalue = Read_Channel_0(0)
+                    filtered_val = (alpha * dutycyclevalue) + ((1.0 - alpha) * filtered_val)
+                    target_speed = (filtered_val/1023) ** exponent
+                    diff = target_speed - current_speed
+                    if dutycyclevalue < 548:
+                        current_speed = 0.28
+                        DUTY_CYCLE = 0
+                        target_speed = 0
+                        print("mag off")
+                        MAG1.off()
+                        MAG2.off()
+                    if diff > max_step:
+                        current_speed += max_step
+                    elif diff < -max_step:
+                        current_speed -= max_step
+                    else:
+                        current_speed = target_speed
+                    DUTY_CYCLE = ((int(current_speed*1023) - 281)/138)/2
+                    if DUTY_CYCLE < 0.1:
+                        print("duty < 0.1")
+                        DUTY_CYCLE = 0
+                        # MAG1.off()
+                        # MAG2.off()
+                        # PWM1.start(0)
+                        # PWM2.start(0)
+                    if DUTY_CYCLE > 0.1:
+                        # Uncomment for Gabe's code
+                        print("duty cycle > 0.1")
+                        MAG1.on()
+                        MAG2.on()
+                        PWM1.start(DUTY_CYCLE*100) # Send Hardware PWM to motors
+                        PWM2.start(DUTY_CYCLE*100)
+                        # prev_duty_cycle = DUTY_CYCLE
+                        time.sleep(loop_delay)
+                    # elif DUTY_CYCLE < prev_duty_cycle:
+                    #     # StopMotors()
+                    #     Slow_down(DUTY_CYCLE)
+                    print(f"duty cycle: {DUTY_CYCLE}")
     except KeyboardInterrupt:
         print("interrupt caught")
         # StopMotors()
@@ -605,16 +624,7 @@ while True:
         continue
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    window = Dashboard()
-
-    signal.signal(signal.SIGINT, lambda sig, frame: window.close())
-    sig_timer = QTimer()
-    sig_timer.start(200)
-    sig_timer.timeout.connect(lambda: None)
-
-    window.showFullScreen()
-    print("Dashboard running. Press Esc or Ctrl+C to exit.")
+    
     spi.close()
     MAG1.close()
     MAG2.close()
