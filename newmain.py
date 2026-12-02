@@ -4,7 +4,6 @@
 
 import time
 import signal
-import _thread
 import threading
 import spidev
 import smbus2
@@ -21,7 +20,7 @@ from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QProgressBar, QFrame, QStackedWidget
+    QLabel, QProgressBar, QFrame, QStackedWidget, QSizePolicy
 )
 
 ###################### MACROS ######################
@@ -65,15 +64,27 @@ REG_BUS_VOLTAGE = 0x02   # Bus voltage register for INA226
 
 ###################### CODE ######################
 
+def set_active_mode(new_mode: str):
+    global mode
+    with mode_lock:
+        mode = new_mode
+
+
+def get_active_mode() -> str:
+    with mode_lock:
+        return mode
+    
 def initialize():
-    global driving, i, stop_event, target_speed, current_speed, max_step, loop_delay
+    global driving, i, stop_event, target_speed, current_speed, max_step, loop_delay, mode_lock
     driving = False # Replaces pot_reading boolean
     i = 0
     stop_event = threading.Event()
+    mode_lock = threading.Lock()
     target_speed = 0
     current_speed = CURRENT_SPEED
     max_step = 0.009 # smaller = slower ramp time
     loop_delay = 0.0001 # 10ms per loop (100Hz)
+    
 
     # Ultrasonic sensor
     global dis_prev, clear_path, obj_appr, obj_stat, board
@@ -85,7 +96,6 @@ def initialize():
     clear_path = True
     obj_appr = False
     obj_stat = False
-    
 
     # Determine position of switch
     global mode, camera_switch, mode_pin_a, mode_pin_b, GPIO_AVAILABLE
@@ -220,6 +230,73 @@ class CameraWorker(QThread):
         self._running = False
         self.wait(2000)
 
+class AssistThread(QThread):
+    def run(self):
+        while True:
+            if driving or not stop_event.is_set():        
+                dis_object = board.getDistance()
+                print_distance(dis_object)
+                print(DUTY_CYCLE)
+                if board.last_operate_status == board.STA_OK and dis_object > 0:
+                    if dis_prev == 0:
+                        dis_prev = dis_object
+                    algormethod()
+                    dis_prev = dis_object
+
+                    if not clear_path:
+                        print("path not clear")
+                        Slow_down(DUTY_CYCLE)
+                        dis_prev = 0
+                    elif stop_event.is_set():
+                        print("bail bar released")
+                        Slow_down(DUTY_CYCLE)
+                        dis_prev = 0
+                    else:
+                        pot_value = Read_Channel_0(0)
+                        target_speed = pot_value / 1023.0 - 0.52
+                        # Small deadband near 0.0 to avoid jitter around center
+                        if abs(target_speed) < 0.03:
+                            target_speed = 0.0
+
+                        diff = target_speed - current_speed
+                        if diff > max_step:
+                            current_speed += max_step
+                        elif diff < -max_step:
+                            current_speed -= max_step
+                        else:
+                            current_speed = target_speed
+
+                        # Keep current_speed within expected bounds
+                        current_speed = max(-0.52, min(0.48, current_speed))
+
+                        # Map speed magnitude to a [0.0, 1.0] duty cycle; replace with your calibrated curve if needed
+                        max_abs_speed = 0.3 if current_speed < 0 else 0.26
+                        duty_cycle = abs(current_speed) / max_abs_speed
+                        DUTY_CYCLE = max(0.0, min(1.0, duty_cycle))
+
+                        if DUTY_CYCLE == 0.0:
+                            MAG1.off()
+                            MAG2.off()
+                        else:
+                            MAG1.on()
+                            MAG2.on()
+
+                        # If using RPi.GPIO style PWM: start once before the loop, then update here
+                        PWM1.start(DUTY_CYCLE * 100)
+                        PWM2.start(DUTY_CYCLE * 100)
+
+                        print(
+                            f"pot={pot_value} target={target_speed:.3f} "
+                            f"current={current_speed:.3f} duty={DUTY_CYCLE:.3f}"
+                        )
+                        time.sleep(loop_delay)
+            else:
+                Slow_down(DUTY_CYCLE)
+
+    def stop(self):
+        stop_event.set()
+        self.wait(2000)
+
 class Dashboard(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -240,21 +317,25 @@ class Dashboard(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         main_layout = QHBoxLayout(central)
-        main_layout.setContentsMargins(16, 16, 16, 16)
-        main_layout.setSpacing(16)
+        main_layout.setContentsMargins(6, 6, 6, 6)
+        main_layout.setSpacing(10)
 
         self.video_stack = QStackedWidget()
         self.video_stack.setObjectName("Card")
+        self.video_stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
 
         standby_label = QLabel("CAMERA STANDBY\nOpen canopy to activate live feed")
         standby_label.setAlignment(Qt.AlignCenter)
         standby_label.setObjectName("StandbyText")
+        standby_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.video_stack.addWidget(standby_label)
 
         self.video_label = QLabel()
         self.video_label.setAlignment(Qt.AlignCenter)
         self.video_label.setStyleSheet("background-color: #333333; border-radius: 10px;")
-        self.video_label.setMinimumSize(320, 240)
+        self.video_label.setMinimumSize(160, 120)
+        self.video_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.video_label.setScaledContents(False)
         self.video_stack.addWidget(self.video_label)
 
         main_layout.addWidget(self.video_stack, stretch=2)
@@ -336,6 +417,9 @@ class Dashboard(QMainWindow):
         self.camera_worker.frame_ready.connect(self.on_frame_ready)
         self.camera_worker.start()
 
+        self.assist_worker = AssistThread(self)
+        self.assist_worker.start()
+
         self.switch_timer = QTimer(self)
         self.switch_timer.timeout.connect(self.update_camera_state)
         self.switch_timer.start(50)
@@ -347,80 +431,8 @@ class Dashboard(QMainWindow):
         self.update_camera_state()
         self.update_telemetry()
 
-        self._in_mol_step = False
-
-        self.mol_timer = QTimer(self)
-        self.mol_timer.timeout.connect(self.push_assist_step)
-        self.mol_timer.start(10)  # ~100 Hz tick; adjust if getDistance() blocks longer
-
-    # PUSH-ASSIST MAIN OPERATING LOOP
-    def push_assist_step(self):
-        global DUTY_CYCLE, dis_prev, 
-        if self._in_mol_step:
-            return
-        self._in_mol_step = True
-        try:
-            if driving or not stop_event.is_set():        
-                dis_object = board.getDistance()
-                print_distance(dis_object)
-                print(DUTY_CYCLE)
-                if board.last_operate_status == board.STA_OK and dis_object > 0:
-                    if dis_prev == 0:
-                        dis_prev = dis_object
-                    algormethod()
-                    dis_prev = dis_object
-            
-                    if not clear_path:
-                        print("path not clear")
-                        Slow_down(DUTY_CYCLE)
-                        dis_prev = 0
-                    elif stop_event.is_set():
-                        print("bail bar released")
-                        Slow_down(DUTY_CYCLE)
-                        dis_prev = 0
-                    else:
-                        pot_value = Read_Channel_0(0)
-                        target_speed = pot_value / 1023.0 - 0.52
-                        # Small deadband near 0.0 to avoid jitter around center
-                        if abs(target_speed) < 0.03:
-                            target_speed = 0.0
-            
-                        diff = target_speed - current_speed
-                        if diff > max_step:
-                            current_speed += max_step
-                        elif diff < -max_step:
-                            current_speed -= max_step
-                        else:
-                            current_speed = target_speed
-            
-                        # Keep current_speed within expected bounds
-                        current_speed = max(-0.52, min(0.48, current_speed))
-            
-                        # Map speed magnitude to a [0.0, 1.0] duty cycle; replace with your calibrated curve if needed
-                        max_abs_speed = 0.3 if current_speed < 0 else 0.26
-                        duty_cycle = abs(current_speed) / max_abs_speed
-                        DUTY_CYCLE = max(0.0, min(1.0, duty_cycle))
-            
-                        if DUTY_CYCLE == 0.0:
-                            MAG1.off()
-                            MAG2.off()
-                        else:
-                            MAG1.on()
-                            MAG2.on()
-            
-                        # If using RPi.GPIO style PWM: start once before the loop, then update here
-                        PWM1.start(DUTY_CYCLE * 100)
-                        PWM2.start(DUTY_CYCLE * 100)
-            
-                        print(
-                            f"pot={pot_value} target={target_speed:.3f} "
-                            f"current={current_speed:.3f} duty={DUTY_CYCLE:.3f}"
-                        )
-                        time.sleep(loop_delay)
-            else:
-                Slow_down(DUTY_CYCLE)
-        finally:
-            self._in_mol_step = False
+    def get_duty_cycle(self) -> float:
+        return DUTY_CYCLE * 100.0 if DUTY_CYCLE <= 1.0 else DUTY_CYCLE
 
     def read_ina226(self):
         if I2C_AVAILABLE:
@@ -443,6 +455,15 @@ class Dashboard(QMainWindow):
         pct = int(max(0, min(100, ((voltage - MIN_VOLTAGE) / (MAX_VOLTAGE - MIN_VOLTAGE)) * 100)))
         return voltage, current, power, pct
 
+    def get_mode_state(self):
+        if not GPIO_AVAILABLE:
+            return "ASSIST"
+        if mode_pin_a.is_pressed and not mode_pin_b.is_pressed:
+            return "MANUAL"
+        if mode_pin_b.is_pressed and not mode_pin_a.is_pressed:
+            return "AUTOMATIC"
+        return "ASSIST"
+
     def update_camera_state(self):
         should_show = (not camera_switch.is_pressed) if GPIO_AVAILABLE else True
         self.camera_worker.set_active(should_show)
@@ -453,23 +474,27 @@ class Dashboard(QMainWindow):
     def on_frame_ready(self, q_img: QImage):
         if self.video_stack.currentIndex() != 1:
             return
+        target_size = self.video_stack.contentsRect().size().boundedTo(self.video_label.size())
+        if target_size.width() <= 0 or target_size.height() <= 0:
+            return
         scaled_pix = QPixmap.fromImage(q_img).scaled(
-            self.video_label.size(),
+            target_size,
             Qt.KeepAspectRatio,
             Qt.SmoothTransformation
         )
         self.video_label.setPixmap(scaled_pix)
 
     def update_telemetry(self):
-        current_mode = mode
+        detected_mode = self.get_mode_state()
+        set_active_mode(detected_mode)
         for name, lbl in self.mode_labels.items():
-            target_style = "ModeActive" if name == current_mode else "ModeInactive"
+            target_style = "ModeActive" if name == detected_mode else "ModeInactive"
             if lbl.objectName() != target_style:
                 lbl.setObjectName(target_style)
                 lbl.style().unpolish(lbl)
                 lbl.style().polish(lbl)
 
-        duty_cycle = max(0.0, min(100.0, DUTY_CYCLE))
+        duty_cycle = max(0.0, min(100.0, float(self.get_duty_cycle())))
         speed_mph = duty_cycle_to_mph(duty_cycle)
         self.speed_label.setText(f"{speed_mph:.3f} MPH")
         self.duty_label.setText(f"DUTY: {duty_cycle:.1f}%")
@@ -486,9 +511,9 @@ class Dashboard(QMainWindow):
 
     def closeEvent(self, event):
         print("\nCleaning up and exiting...")
-        self.mol_timer.stop()
         self.switch_timer.stop()
         self.telemetry_timer.stop()
+        self.assist_worker.stop()
         self.camera_worker.stop()
         if GPIO_AVAILABLE:
             for btn in (camera_switch, mode_pin_a, mode_pin_b):
@@ -530,21 +555,25 @@ def Slow_down(current_value):
         print("Stopping Motor 2")
         slope = -1*current_value/time_limit
         for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
-                DUTY_CYCLE = round(slope* (i/2) + current_value, 2)
-                print(f"{i} Duty Cycle {DUTY_CYCLE}")
-                PWM1.start(DUTY_CYCLE*100)
-                PWM2.start(DUTY_CYCLE*100)
-                time.sleep(0.5)
+            if stop_event.is_set():
+                break
+            DUTY_CYCLE = round(slope* (i/2) + current_value, 2)
+            print(f"{i} Duty Cycle {DUTY_CYCLE}")
+            PWM1.start(DUTY_CYCLE*100)
+            PWM2.start(DUTY_CYCLE*100)
+            time.sleep(0.5)
     else:
         time_limit = 3 # motor stops in 5 seconds
         print("Stopping Motor 3")
         slope = -1*current_value/time_limit
         for i in range(1, 2*time_limit+1):          # cycles along decreasing linear equation
-                DUTY_CYCLE = round(slope* (i/2) + current_value, 2)
-                print(f"{i} Duty Cycle {DUTY_CYCLE}")
-                PWM1.start(DUTY_CYCLE*100)
-                PWM2.start(DUTY_CYCLE*100)
-                time.sleep(0.5)
+            if stop_event.is_set():
+                break
+            DUTY_CYCLE = round(slope* (i/2) + current_value, 2)
+            print(f"{i} Duty Cycle {DUTY_CYCLE}")
+            PWM1.start(DUTY_CYCLE*100)
+            PWM2.start(DUTY_CYCLE*100)
+            time.sleep(0.5)
     DUTY_CYCLE = 0
     PWM1.start(DUTY_CYCLE)
     PWM2.start(DUTY_CYCLE)
@@ -599,9 +628,6 @@ def algormethod():
             clear_path = False
             obj_stat = True
 
-    #print(f"calculated distance: {dis_moved}")
-    #print(f"previous distance: {dis_prev} current distance: {dis_object}")
-
 target_speed = 0
 current_speed = CURRENT_SPEED
 max_step = 0.009 # smaller = slower ramp time
@@ -625,6 +651,67 @@ if __name__ == "__main__":
     MAG2.close()
     sys.exit(exit_code)
 
+# PUSH ASSIST CODE
+# while True:
+#     if driving or not stop_event.is_set():        
+#         dis_object = board.getDistance()
+#         print_distance(dis_object)
+#         print(DUTY_CYCLE)
+#         if board.last_operate_status == board.STA_OK and dis_object > 0:
+#             if dis_prev == 0:
+#                 dis_prev = dis_object
+#             algormethod()
+#             dis_prev = dis_object
+
+#             if not clear_path:
+#                 print("path not clear")
+#                 Slow_down(DUTY_CYCLE)
+#                 dis_prev = 0
+#             elif stop_event.is_set():
+#                 print("bail bar released")
+#                 Slow_down(DUTY_CYCLE)
+#                 dis_prev = 0
+#             else:
+#                 pot_value = Read_Channel_0(0)
+#                 target_speed = pot_value / 1023.0 - 0.52
+#                 # Small deadband near 0.0 to avoid jitter around center
+#                 if abs(target_speed) < 0.03:
+#                     target_speed = 0.0
+
+#                 diff = target_speed - current_speed
+#                 if diff > max_step:
+#                     current_speed += max_step
+#                 elif diff < -max_step:
+#                     current_speed -= max_step
+#                 else:
+#                     current_speed = target_speed
+
+#                 # Keep current_speed within expected bounds
+#                 current_speed = max(-0.52, min(0.48, current_speed))
+
+#                 # Map speed magnitude to a [0.0, 1.0] duty cycle; replace with your calibrated curve if needed
+#                 max_abs_speed = 0.3 if current_speed < 0 else 0.26
+#                 duty_cycle = abs(current_speed) / max_abs_speed
+#                 DUTY_CYCLE = max(0.0, min(1.0, duty_cycle))
+
+#                 if DUTY_CYCLE == 0.0:
+#                     MAG1.off()
+#                     MAG2.off()
+#                 else:
+#                     MAG1.on()
+#                     MAG2.on()
+
+#                 # If using RPi.GPIO style PWM: start once before the loop, then update here
+#                 PWM1.start(DUTY_CYCLE * 100)
+#                 PWM2.start(DUTY_CYCLE * 100)
+
+#                 print(
+#                     f"pot={pot_value} target={target_speed:.3f} "
+#                     f"current={current_speed:.3f} duty={DUTY_CYCLE:.3f}"
+#                 )
+#                 time.sleep(loop_delay)
+#     else:
+#         Slow_down(DUTY_CYCLE)
 
 # MAIN OPERATING LOOP
 # while True:
