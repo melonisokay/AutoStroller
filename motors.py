@@ -187,40 +187,32 @@ while True:
                     print("path not clear")
                     Slow_down(DUTY_CYCLE)
                     dis_prev = 0
-                    continue
-
-            else:
-                dutycyclevalue = Read_Channel_0(0)
-                target_speed = dutycyclevalue / 1023.0
-                print(f"target speed: {target_speed}")
-                diff = target_speed - current_speed
-                print(f"diff: {diff}")
-                if dutycyclevalue < 548:
-                    # current_speed = 0.28
-                    DUTY_CYCLE = 0
-                    # target_speed = 0
-                    print("mag off")
-                    MAG15.off()
-                    MAG18.off()
-                if diff > max_step:
-                    current_speed += max_step
-                elif diff < -max_step:
-                    current_speed -= max_step
                 else:
-                    current_speed = target_speed
-                DUTY_CYCLE = ((int(current_speed*1023) - 281)/138)/2
-                if DUTY_CYCLE < 0.1:
-                    print("duty < 0.1")
-                    DUTY_CYCLE = 0
-                if DUTY_CYCLE > 0.1:
-                    # Uncomment for Gabe's code
-                    print("duty cycle > 0.1")
+                    dutycyclevalue = Read_Channel_0(0)
+                    target_speed = dutycyclevalue / 1023.0
+                    print(f"target speed: {target_speed}")
+                    diff = target_speed - current_speed
+                    print(f"diff: {diff}")
+                    if dutycyclevalue < 548:
+                        # current_speed = 0.28
+                        DUTY_CYCLE = 0
+                        # target_speed = 0
+                        print("mag off")
+                        MAG15.off()
+                        MAG18.off()
+                    if diff > max_step:
+                        current_speed += max_step
+                    elif diff < -max_step:
+                        current_speed -= max_step
+                    else:
+                        current_speed = target_speed
+                    DUTY_CYCLE = ((int(current_speed*1023) - 281)/138)/2
                     MAG15.on()
                     MAG18.on()
                     PWM0.start(DUTY_CYCLE*100) # Send Hardware PWM to motors
                     PWM1.start(DUTY_CYCLE*100)
                     time.sleep(loop_delay)
-                print(f"duty cycle: {DUTY_CYCLE}")
+                    print(f"duty cycle: {DUTY_CYCLE}")
     except KeyboardInterrupt:
         print("interrupt caught")
         Slow_down(DUTY_CYCLE)   # Button was released and motor slows down
